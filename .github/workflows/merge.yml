@@ -1,0 +1,83 @@
+name: Merge PR
+
+on:
+  issue_comment:
+    types: [created]
+
+# One merge attempt per PR at a time, never cancelled. A second `/lgtm` comment
+# should queue behind the first rather than race it or abort a merge midway.
+concurrency:
+  group: merge-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+# Deny by default: the one job declares exactly the scope it needs. A future
+# job added without its own block inherits nothing rather than the repo default.
+permissions: {}
+
+jobs:
+  merge:
+    name: Merge PR
+    runs-on: ubuntu-latest
+    # Only run on PR comments from repo owner with slash commands
+    if: >-
+      github.event.issue.pull_request &&
+      github.event.comment.user.login == github.repository_owner &&
+      (
+        startsWith(github.event.comment.body, '/lgtm') ||
+        startsWith(github.event.comment.body, '/approve') ||
+        startsWith(github.event.comment.body, '/shipit')
+      )
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Get PR info
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PR_DATA=$(gh api repos/${{ github.repository }}/pulls/${{ github.event.issue.number }})
+          echo "head_sha=$(echo $PR_DATA | jq -r '.head.sha')" >> $GITHUB_OUTPUT
+
+      - name: Check CI status
+        id: ci-status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Get combined status for the PR head commit
+          STATUS=$(gh api repos/${{ github.repository }}/commits/${{ steps.pr.outputs.head_sha }}/status --jq '.state')
+
+          # Also check for any failing check runs
+          CHECKS=$(gh api repos/${{ github.repository }}/commits/${{ steps.pr.outputs.head_sha }}/check-runs --jq '.check_runs | map(select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != null)) | length')
+
+          if [ "$STATUS" = "success" ] || [ "$STATUS" = "pending" -a "$CHECKS" = "0" ]; then
+            echo "passed=true" >> $GITHUB_OUTPUT
+          else
+            echo "passed=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Comment if CI not passed
+        if: steps.ci-status.outputs.passed != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr comment ${{ github.event.issue.number }} \
+            --repo ${{ github.repository }} \
+            --body "Cannot merge: CI checks have not passed. Please wait for all checks to complete successfully."
+          exit 1
+
+      - name: Merge PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr merge ${{ github.event.issue.number }} \
+            --repo ${{ github.repository }} \
+            --squash \
+            --delete-branch
+
+      - name: Trigger CI on main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run ci.yml --repo ${{ github.repository }} --ref main

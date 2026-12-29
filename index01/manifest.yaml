@@ -1,0 +1,56 @@
+manifestVersion: 1
+name: "@kneel/index01"
+version: "2026.11.12.1"
+license: MIT
+description: |
+  Route Pebble **Index 01** smart-ring voice events into swamp.
+
+  The Index 01 ring (button + mic, no screen) records a few seconds of audio on
+  a press; the open-source companion phone app transcribes it on-device and
+  POSTs a **signed webhook** carrying the plain-text transcription (and, in Both
+  mode, the m4a audio). There is NO pre-categorized intent in the webhook, so
+  intent parsing is server-side here.
+
+  This extension is a generic voice-intent **router**: a verified webhook hands a
+  normalized event to the `voice_router` behavior, which parses the transcription
+  into a structured intent and resolves a *dispatch descriptor* naming the swamp
+  behavior + method to run and the mapped arguments. A companion workflow
+  (`index01-route`) performs the actual, idempotent dispatch. Baby Buddy
+  (`@kneel/babybuddy`) is the first route; sp / nextcloud / ntfy are future
+  routes added as new table entries.
+
+  ## Pieces
+
+  - **webhook `@kneel/index01-webhook`** — constant-time HMAC-SHA256 verification
+    (`v1\n<ts>\n<deliveryId>\n<trigger>\n<isTest>\n` || rawBody), a 5-minute
+    timestamp replay window, and `X-Index-Webhook-Version: 1` enforcement. On a
+    verified request it parses the multipart/JSON body, archives the m4a audio
+    (fail-open) and hands the workflow a binary-free normalized event.
+  - **behavior `@kneel/index01` (`voice_router`)** — normalized event ->
+    `parseIntent` -> routing table -> a dispatch descriptor. It never calls the
+    target behavior itself; the workflow does.
+
+  ## Security
+
+  - The HMAC secret is a per-gesture signing key; wire it to a vault in the
+    webhook route config. Audio is written to a local archive directory only.
+repository: "https://github.com/NeilHanlon/swamp-extensions"
+paths:
+  base: manifest
+models:
+  - voice_router.ts
+webhooks:
+  - index01_webhook.ts
+additionalFiles:
+  - README.md
+  - LICENSE.md
+labels:
+  - index01
+  - pebble
+  - ring
+  - voice
+  - webhook
+  - babybuddy
+# Pure network/JS extension. Audio archival uses the local filesystem of the
+# serve host, so no special platform constraint is declared.
+platforms: []

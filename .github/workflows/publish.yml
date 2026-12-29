@@ -1,0 +1,284 @@
+name: Publish Extensions
+
+on:
+  workflow_run:
+    # NOTE: Must match the `name:` field in ci.yml exactly
+    workflows: ["CI"]
+    types: [completed]
+  # CI dispatches this after a successful run on main that merge.yml started.
+  # GitHub does not raise workflow_run for runs triggered with GITHUB_TOKEN,
+  # so /lgtm merges never reached the trigger above.
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit on main to publish; CI must have passed on it
+        required: true
+
+# Serialize publishes for a branch, but never cancel one. `swamp extension push`
+# writes to the registry and published versions are immutable, so a cancelled
+# run can leave some extensions in a matrix published and others not — with no
+# way to redo the same version. Queue instead.
+concurrency:
+  group: publish-${{ github.event.workflow_run.head_branch || 'main' }}
+  cancel-in-progress: false
+
+# Least privilege by default: jobs inherit read-only access to repo contents
+# unless they declare their own block. detect-changes widens it to add
+# actions: read, and the publish job declares its own contents: write.
+permissions:
+  contents: read
+
+jobs:
+  detect-changes:
+    name: Detect changed extensions
+    runs-on: ubuntu-latest
+    # actions: read is required by "Check a dispatched commit", which lists
+    # ci.yml runs for the dispatched sha (GET /actions/workflows/{id}/runs).
+    # Without it that call returns 403, the step fails closed, and no
+    # extension reaches the publish matrix.
+    permissions:
+      contents: read
+      actions: read
+    # Only run when CI succeeded
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    outputs:
+      extensions: ${{ steps.changes.outputs.extensions }}
+      channel: ${{ steps.changes.outputs.channel }}
+    steps:
+      - name: Verify source repository
+        env:
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name || github.repository }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+            echo "::error::Refusing to publish from fork: $HEAD_REPO"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha || inputs.sha }}
+      - name: Check a dispatched commit
+        # A dispatched run must name main's current head, and CI must have
+        # passed on it. The diff window below starts from the head of the last
+        # successful publish run, and a dispatched run's head is main's tip
+        # at dispatch time; if another merge landed meanwhile, that merge's own
+        # CI dispatches a publish covering both, so this run stops.
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::sha must be a full 40-character commit hash"
+            exit 1
+          fi
+          if [ "$SHA" != "$GITHUB_SHA" ]; then
+            echo "::notice::main is at ${GITHUB_SHA:0:8}, not ${SHA:0:8}; its own CI will publish both"
+            echo "STOP=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          # Fail closed: an API error must never read as "CI passed".
+          if ! OK=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&status=success&per_page=1" --jq '.total_count'); then
+            echo "::error::Could not verify CI status for ${SHA:0:8}"
+            exit 1
+          fi
+          if ! [[ "$OK" =~ ^[0-9]+$ ]] || [ "$OK" -eq 0 ]; then
+            echo "::error::CI has not passed on ${SHA:0:8}; refusing to publish"
+            exit 1
+          fi
+      # Needed to compare manifest versions against the registry (see below).
+      - name: Install swamp
+        id: setup_swamp
+        continue-on-error: true
+        uses: swamp-club/setup-swamp@17127b7554de0c07aa413ace39fcf6c104ffc3f7 # v0.1.1
+        with:
+          api-key: ${{ secrets.SWAMP_API_KEY }}
+      - name: Wait before swamp install retry
+        if: steps.setup_swamp.outcome == 'failure'
+        run: sleep 5
+      - name: Install swamp (retry)
+        if: steps.setup_swamp.outcome == 'failure'
+        uses: swamp-club/setup-swamp@17127b7554de0c07aa413ace39fcf6c104ffc3f7 # v0.1.1
+        with:
+          api-key: ${{ secrets.SWAMP_API_KEY }}
+      - id: changes
+        name: Find extensions with changes
+        env:
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch || 'main' }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || inputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
+        run: |
+          if [ "${STOP:-}" = "1" ]; then
+            echo "extensions=[]" >> "$GITHUB_OUTPUT"
+            echo "channel=stable" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Determine channel: stable if the commit is on main, beta otherwise.
+          # workflow_run.head_branch is unreliable for squash merges (reports
+          # the PR branch name, not 'main'), so we check git directly.
+          if git branch -r --contains "$HEAD_SHA" | grep -q "origin/main"; then
+            CHANNEL="stable"
+          elif [ "$HEAD_BRANCH" = "main" ]; then
+            CHANNEL="stable"
+          else
+            CHANNEL="beta"
+          fi
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "Channel: $CHANNEL (branch: $HEAD_BRANCH, sha: ${HEAD_SHA:0:8})"
+
+          # Diff window. On stable, look back over the last 30 commits on main
+          # and let the registry check below skip every version already
+          # published. The window used to start at the head of the last
+          # successful publish run, but publish runs that PR CI completions
+          # trigger also report main's head at the time and "succeed" without
+          # publishing, so a merged bump could fall outside the window and
+          # never publish (#514). A fixed window also covers commits whose CI
+          # was cancelled or failed. Beta publishes only consider one commit.
+          BASE="HEAD~1"
+          if [ "$CHANNEL" = "stable" ]; then
+            BASE=$(git rev-parse "$HEAD_SHA~30" 2>/dev/null || git rev-list --max-parents=0 "$HEAD_SHA" | tail -1)
+          fi
+          echo "Diff base: $BASE"
+          CHANGED_FILES=$(git diff --name-only "$BASE" "$HEAD_SHA")
+
+          echo "Changed files:"
+          echo "$CHANGED_FILES"
+
+          EXTENSIONS="[]"
+
+          # Find extensions where manifest.yaml itself changed (version bump required to publish)
+          while read -r manifest; do
+            dir=$(dirname "$manifest" | sed 's|^\./||')
+            if echo "$CHANGED_FILES" | grep -q "^${dir}/manifest\.yaml$"; then
+              # The window can span several commits, so skip anything the
+              # registry already has on stable. Versions on beta stay in: the
+              # publish job promotes them. If the lookup fails (e.g. a brand
+              # new extension), keep the candidate.
+              NAME=$(yq -r '.name' "$dir/manifest.yaml")
+              VERSION=$(yq -r '.version' "$dir/manifest.yaml")
+              if [ "$CHANNEL" = "stable" ]; then
+                STABLE=$(swamp extension info "$NAME" --json 2>/dev/null | jq -r '.latestVersion // empty' || true)
+                if [ -n "$STABLE" ] && [ "$STABLE" = "$VERSION" ]; then
+                  echo "Already stable: ${dir} ($NAME@$VERSION)"
+                  continue
+                fi
+              fi
+              EXTENSIONS=$(echo "$EXTENSIONS" | jq -c ". + [\"${dir}\"]")
+              echo "Extension changed: ${dir}"
+            fi
+          done < <(find . -name "manifest.yaml" -not -path "./.git/*")
+
+          echo "extensions=$EXTENSIONS" >> "$GITHUB_OUTPUT"
+          echo "Extensions to publish: $EXTENSIONS (channel: $CHANNEL)"
+
+  publish:
+    name: Publish ${{ matrix.extension }}
+    needs: detect-changes
+    if: needs.detect-changes.outputs.extensions != '[]'
+    runs-on: ubuntu-latest
+    env:
+      SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJson(needs.detect-changes.outputs.extensions) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.sha }}
+      # SHA-pinned (mutable tags are a supply-chain risk on a runner holding
+      # SWAMP_API_KEY) and retried once — the installer downloads without retry,
+      # so a transient network blip would otherwise fail a publish.
+      - name: Install swamp
+        id: setup_swamp
+        continue-on-error: true
+        uses: swamp-club/setup-swamp@17127b7554de0c07aa413ace39fcf6c104ffc3f7 # v0.1.1
+        with:
+          api-key: ${{ secrets.SWAMP_API_KEY }}
+      - name: Wait before swamp install retry
+        if: steps.setup_swamp.outcome == 'failure'
+        run: sleep 5
+      - name: Install swamp (retry)
+        if: steps.setup_swamp.outcome == 'failure'
+        uses: swamp-club/setup-swamp@17127b7554de0c07aa413ace39fcf6c104ffc3f7 # v0.1.1
+        with:
+          api-key: ${{ secrets.SWAMP_API_KEY }}
+      - name: Extract manifest info
+        id: manifest
+        working-directory: ${{ matrix.extension }}
+        run: |
+          NAME=$(yq -r '.name' manifest.yaml)
+          VERSION=$(yq -r '.version' manifest.yaml)
+
+          # Fail if extraction failed
+          if [ -z "$NAME" ] || [ -z "$VERSION" ] || [ "$NAME" = "null" ] || [ "$VERSION" = "null" ]; then
+            echo "::error::Failed to extract name or version from manifest.yaml"
+            exit 1
+          fi
+
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Extension: $NAME@$VERSION"
+
+      - name: Publish extension
+        working-directory: ${{ matrix.extension }}
+        env:
+          CHANNEL: ${{ needs.detect-changes.outputs.channel }}
+          EXT_NAME: ${{ steps.manifest.outputs.name }}
+          EXT_VERSION: ${{ steps.manifest.outputs.version }}
+        run: |
+          PUSH_ARGS=(swamp extension push manifest.yaml --yes)
+
+          if [ "$CHANNEL" != "stable" ]; then
+            PUSH_ARGS+=(--channel "$CHANNEL")
+          fi
+
+          if [ -f RELEASE_NOTES.md ]; then
+            PUSH_ARGS+=(--release-notes "$(cat RELEASE_NOTES.md)")
+          fi
+
+          if "${PUSH_ARGS[@]}"; then
+            echo "Published successfully"
+          elif [ "$CHANNEL" = "stable" ]; then
+            echo "Push failed — attempting promote from beta to stable"
+            swamp extension promote "$EXT_NAME" "$EXT_VERSION" --channel stable
+          else
+            echo "::error::Push failed and no fallback available"
+            exit 1
+          fi
+
+      - name: Create GitHub release
+        # Only create GH releases for stable channel
+        if: needs.detect-changes.outputs.channel == 'stable'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXT_NAME: ${{ steps.manifest.outputs.name }}
+          EXT_VERSION: ${{ steps.manifest.outputs.version }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || inputs.sha }}
+        working-directory: ${{ matrix.extension }}
+        run: |
+          TAG="${EXT_NAME}@${EXT_VERSION}"
+
+          # Check if release already exists
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, skipping"
+            exit 0
+          fi
+
+          if [ -f RELEASE_NOTES.md ]; then
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes-file RELEASE_NOTES.md \
+              --target "$HEAD_SHA"
+          else
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes "Published to swamp.club registry" \
+              --target "$HEAD_SHA"
+          fi
