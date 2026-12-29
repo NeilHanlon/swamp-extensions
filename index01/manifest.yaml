@@ -1,6 +1,6 @@
 manifestVersion: 1
 name: "@kneel/index01"
-version: "2026.11.12.1"
+version: "2026.12.29.1"
 license: MIT
 description: |
   Route Pebble **Index 01** smart-ring voice events into swamp.

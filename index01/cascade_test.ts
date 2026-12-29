@@ -29,7 +29,6 @@ const CASCADE: CascadeConfig = {
         },
       ],
       otherDescription: "noise",
-      other: "sink",
     },
     baby: {
       kind: "von-choice",
@@ -49,7 +48,6 @@ const CASCADE: CascadeConfig = {
         },
       ],
       otherDescription: "noise",
-      other: "sink",
     },
     home: {
       kind: "von-choice",
@@ -61,7 +59,6 @@ const CASCADE: CascadeConfig = {
         extractor: "light",
       }],
       otherDescription: "noise",
-      other: "sink",
     },
   },
   defaults: {},
@@ -115,7 +112,6 @@ Deno.test("buildQuestion falls back `other` text when none supplied", () => {
     kind: "von-choice",
     instructions: "x",
     options: [{ id: "a" }],
-    other: "sink",
   });
   assert(q.criteria.other.length > 0);
   assertEquals(q.criteria.a, "a"); // falls back to the id
@@ -260,4 +256,28 @@ Deno.test("a misconfigured root node sinks cleanly", async () => {
   const r = await walkCascade(bad, "x", scripted({}));
   assertEquals(r.outcome, "sink");
   assert(r.reason?.includes("misconfigured"));
+});
+
+Deno.test("an option edging to a missing node sinks cleanly (CR-1: must not silently resolve as a leaf)", async () => {
+  const bad: CascadeConfig = {
+    ...CASCADE,
+    nodes: {
+      ...CASCADE.nodes,
+      domain: {
+        ...CASCADE.nodes.domain,
+        options: [
+          { id: "baby", description: "infant care", edge: "nonexistent" },
+        ],
+      },
+    },
+  };
+  const r = await walkCascade(
+    bad,
+    "changed a wet diaper",
+    scripted({ domain: { choice: "baby", confidence: 0.93 } }),
+  );
+  assertEquals(r.outcome, "sink");
+  assertEquals(r.gate, "sink");
+  assert(r.reason?.includes("misconfigured"));
+  assert(r.reason?.includes("nonexistent"));
 });

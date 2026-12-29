@@ -75,7 +75,6 @@ const VonChoiceNodeSchema = z.object({
   instructions: z.string(),
   options: z.array(NodeOptionSchema),
   otherDescription: z.string().optional(),
-  other: z.string().default("sink"),
 });
 
 const SinkConfigSchema = z.object({
@@ -298,7 +297,7 @@ async function writeCommit(
  */
 export const model = {
   type: "@kneel/index01",
-  version: "2026.11.12.1",
+  version: "2026.12.29.1",
   globalArguments: GlobalArgsSchema,
 
   resources: {

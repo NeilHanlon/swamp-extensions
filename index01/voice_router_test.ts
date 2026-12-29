@@ -49,7 +49,6 @@ const CASCADE: CascadeConfig = {
       instructions: "domain",
       options: [{ id: "baby", description: "baby", edge: "baby" }],
       otherDescription: "noise",
-      other: "sink",
     },
     baby: {
       kind: "von-choice",
@@ -61,7 +60,6 @@ const CASCADE: CascadeConfig = {
         dispatch: { behavior: "babybuddy", method: "log-diaper" },
       }],
       otherDescription: "noise",
-      other: "sink",
     },
   },
   defaults: {},
@@ -217,5 +215,5 @@ Deno.test("commit_dispatch / commit_ntfy / commit_sp each write one per-effect m
 });
 
 Deno.test("model.version matches the manifest/typeVersion bump", () => {
-  assertEquals(model.version, "2026.11.12.1");
+  assertEquals(model.version, "2026.12.29.1");
 });

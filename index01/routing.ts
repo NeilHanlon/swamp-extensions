@@ -50,8 +50,6 @@ export interface VonChoiceNode {
   options: NodeOption[];
   /** Description for the mandatory `other` option (the 79->100% accuracy lever). */
   otherDescription?: string;
-  /** Where `other` routes (currently always the sink). */
-  other: string;
 }
 
 /** Sink config: screenless-ring ntfy + durable capture + dev-task promotion. */

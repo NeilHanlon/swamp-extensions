@@ -168,7 +168,20 @@ export async function walkCascade(
     }
 
     // gate === "act": descend an edge, else resolve the terminal leaf.
-    if (option.edge && config.nodes[option.edge]) {
+    if (option.edge) {
+      if (!config.nodes[option.edge]) {
+        return {
+          outcome: "sink",
+          gate: "sink",
+          node: nodeId,
+          choice,
+          confidence,
+          path,
+          reason:
+            `cascade misconfigured: option '${choice}' at ${nodeId} edges to ` +
+            `missing node '${option.edge}'`,
+        };
+      }
       nodeId = option.edge;
       continue;
     }
