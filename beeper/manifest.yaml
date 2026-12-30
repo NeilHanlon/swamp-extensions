@@ -1,0 +1,21 @@
+manifestVersion: 1
+name: "@kneel/beeper"
+version: "2026.12.30.1"
+license: MIT
+description: "Integrate the Beeper Desktop local API with swamp: probe account health, list and search chats, inspect chat details, read/search/send/edit/delete messages, react, triage chats, broadcast with a persistent retry outbox, introspect tokens, and manage labels (Matrix spaces) and chat organization flags (pin, low-priority, archive, title, description) including the homeserver-direct writes the local API can't do itself. A fork of @gklijs/beeper (https://github.com/gklijs/beeper-swamp) with that label/organization support ported in."
+
+repository: "https://github.com/NeilHanlon/swamp-extensions"
+paths:
+  base: manifest
+
+additionalFiles:
+  - README.md
+  - LICENSE.md
+
+behaviors:
+  - beeper.ts
+
+workflows:
+  - workflow-poll-alerts.yaml
+
+platforms: []
