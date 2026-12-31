@@ -161,7 +161,7 @@ testing (room/chat IDs redacted to placeholders):
 
 ## Workflows
 
-`workflows/workflow-poll-alerts.yaml` (`@gklijs/beeper-poll-alerts`) runs
+`workflows/workflow-poll-alerts.yaml` (`@kneel/beeper-poll-alerts`) runs
 `listMessages` and `searchMessages` in parallel, forwards a summary via
 `sendMessage`, and drains any earlier transient failures from the stored
 `outbox` with `flushQueue`.
