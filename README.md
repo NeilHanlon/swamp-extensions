@@ -49,6 +49,7 @@ contract, and [`CONTRIBUTING.md`](CONTRIBUTING.md) for the contribution policy.
 | Extension | Description |
 |-----------|-------------|
 | [`@kneel/index01`](index01/) + webhook [`@kneel/index01-webhook`](index01/) | Route Pebble Index 01 smart-ring voice events into swamp (generic voice-intent router) |
+| [`@kneel/beeper`](beeper/) | Integrate the Beeper Desktop local API with swamp: chats, messages, triage, labels, and chat organization flags |
 
 ## License
 
