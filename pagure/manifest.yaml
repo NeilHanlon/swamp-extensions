@@ -1,0 +1,40 @@
+manifestVersion: 1
+name: "@kneel/pagure"
+version: "2026.11.06.1"
+description: "Swamp-native Pagure forge client: one model instance per Pagure host (`baseUrl`, e.g. `https://src.fedoraproject.org`, `https://pagure.io`). The `pull_request` method performs one anonymous GET and returns a typed pull-request snapshot whose `merged` flag derives from `status == \"Merged\"` ONLY (never the advisory `cached_merge_status`/`mergeable` preview). The `create_issue` method opens a ticket via an authenticated POST using a per-instance Pagure API token (ACL \"Create a new ticket\"), gated behind `dryRun` (default true); read-only instances omit the token."
+
+repository: https://github.com/NeilHanlon/swamp-extensions
+
+paths:
+  base: manifest
+
+additionalFiles:
+  - README.md
+  - LICENSE.md
+
+# pagure.ts is the host-scoped model (one instance per Pagure host). Its exported
+# pure `fetchPullRequest` (read) and `createIssue` (write) are the network
+# primitives, split out so the sibling pagure_test.ts drives them offline through
+# an injected fetch.
+#
+# Runtime permissions: `--allow-net` ONLY. The `pull_request` GET is anonymous;
+# the `create_issue` POST sends an `Authorization: token <API_KEY>` header built
+# from the instance's `token` global argument (an already-resolved value, not read
+# from env or disk). No `--allow-run`, no `--allow-read` of secrets, no
+# `--allow-env`.
+models:
+  - pagure.ts
+
+# Pagure reads are plain anonymous HTTPS; available on linux and darwin.
+platforms:
+  - linux-x86_64
+  - linux-aarch64
+  - darwin-x86_64
+  - darwin-aarch64
+
+labels:
+  - fedora
+  - pagure
+  - forge
+  - pull-request
+  - issue
