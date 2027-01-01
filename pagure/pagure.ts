@@ -483,6 +483,16 @@ export async function createIssue(
   }
 
   const issue = (data.issue ?? {}) as Record<string, unknown>;
+  // Fail-loud on a contract-violating success: without a numeric ticket id a
+  // "created" snapshot cannot carry its entity identity (it would store under
+  // the rolling plan name, where the next dryRun plan silently overwrites the
+  // only record of a real write). The body excerpt carries no secret.
+  if (typeof issue.id !== "number") {
+    throw new Error(
+      `Pagure new-issue returned HTTP ${res.status} without a numeric ` +
+        `issue.id for POST ${url}`,
+    );
+  }
   return IssueSnapshotSchema.parse({
     status: "created",
     namespace: opts.namespace && opts.namespace.length > 0
@@ -494,7 +504,7 @@ export async function createIssue(
     dryRun: false,
     title: opts.title,
     private: isPrivate,
-    id: typeof issue.id === "number" ? issue.id : undefined,
+    id: issue.id,
     url: (issue.full_url as string | null | undefined) ?? null,
     issueStatus: issue.status as string | undefined,
   }) as IssueSnapshot;

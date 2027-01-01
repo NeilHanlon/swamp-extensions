@@ -10,7 +10,9 @@ once provisional factors are earned); it now declares `license: MIT`. The
 README and design doc still described the client as read-only with "no write
 method, ever" - stale against the shipped `create_issue`; docs now document
 the write, its `dryRun` (default true) gate, and the vault wiring for its
-token.
+token. `create_issue` now fails loud if Pagure reports success without a
+numeric issue id (previously it stored a `created` snapshot that could not
+carry its ticket identity).
 
 **Changed:**
 

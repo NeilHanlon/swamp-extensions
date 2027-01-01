@@ -662,6 +662,24 @@ Deno.test("createIssue: 401 (bad/low-ACL token) throws with status + URL, token 
   );
 });
 
+Deno.test("createIssue: success WITHOUT a numeric issue.id throws (no mislabeled snapshot)", async () => {
+  // A contract-violating 200: Pagure reports success but the issue object has
+  // no numeric id. Fail-loud, so no "created" record ever stores under the
+  // rolling plan name where a later dryRun would overwrite it.
+  const NO_ID = { message: "Issue created", issue: { title: "t" } };
+  const { fetch } = recordingFetch(() => ({ body: JSON.stringify(NO_ID) }));
+  const err = await assertRejects(
+    () => createIssue(issueOpts(), fetch),
+    Error,
+    "without a numeric issue.id",
+  );
+  assertStringIncludes(
+    err.message,
+    `${PAGURE}/api/0/fedora-infrastructure/new_issue`,
+  );
+  assert(!err.message.includes(TOKEN), "token must not leak");
+});
+
 Deno.test("createIssue: 200 with a non-JSON body throws", async () => {
   const { fetch } = recordingFetch(() => ({
     status: 200,
