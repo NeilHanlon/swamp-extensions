@@ -38,7 +38,7 @@ import { z } from "npm:zod@4";
 
 /**
  * Manifest/client version, surfaced in the default `User-Agent` and as
- * `model.version` — the single source of truth for both.
+ * `model.version` - the single source of truth for both.
  */
 export const VERSION = "2027.01.01.1";
 
