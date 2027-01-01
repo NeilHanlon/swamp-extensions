@@ -36,8 +36,11 @@
  */
 import { z } from "npm:zod@4";
 
-/** Manifest/client version, surfaced in the default `User-Agent`. */
-export const VERSION = "2026.11.06.1";
+/**
+ * Manifest/client version, surfaced in the default `User-Agent` and as
+ * `model.version` — the single source of truth for both.
+ */
+export const VERSION = "2027.01.01.1";
 
 /** Default `User-Agent` when the instance does not override it. */
 export const DEFAULT_USER_AGENT = `@kneel/pagure/${VERSION}`;
@@ -530,11 +533,62 @@ const GlobalArgsSchema = z.object({
         'new ticket"); supply via `${{ vault.get(...) }}`. SENSITIVE - never ' +
         "logged, never placed in a URL. Omit entirely for a read-only instance; " +
         "`create_issue` faults if it is missing.",
-    ),
+    )
+    .meta({ sensitive: true }),
 });
 
 /** Resolved connection settings for one Pagure host scope. */
 export type GlobalArgs = z.infer<typeof GlobalArgsSchema>;
+
+// ---------------------------------------------------------------------------
+// Resource instance naming (entity-ID derived, never a fixed literal)
+// ---------------------------------------------------------------------------
+
+/**
+ * Sanitize an arbitrary identifier into a portable swamp resource slug
+ * (mirrors `@kneel/beeper`'s `safeSlug`): ASCII letters, digits, `.`, `_`,
+ * `-` only; anything else collapses to `_`; trimmed and capped at 80 chars.
+ */
+function safeSlug(value: string): string {
+  const slug = value.replace(/[^A-Za-z0-9._-]+/g, "_").replace(
+    /^[_.-]+|[_.-]+$/g,
+    "",
+  ).slice(0, 80);
+  return slug || "unknown";
+}
+
+/**
+ * Instance name for a `pull-request` snapshot, derived from the request
+ * coordinates so different PRs never overwrite each other:
+ * `pr-<namespace>-<repo>-<id>` (valid for `found:false` snapshots too, since
+ * the coordinates are always known).
+ */
+export function prInstanceName(
+  namespace: string,
+  repo: string,
+  id: number,
+): string {
+  return `pr-${safeSlug(namespace)}-${safeSlug(repo)}-${id}`;
+}
+
+/**
+ * Instance name for an `issue` snapshot. A created ticket gets an entity-ID
+ * name, `issue-[<namespace>-]<repo>-<id>`; a dryRun plan has no ticket id yet,
+ * so it stores deterministically per project as `issue-plan-[<namespace>-]<repo>`
+ * (the latest plan for that project; plans are intent, not records, and
+ * timestamped names are forbidden). The namespace segment is omitted for
+ * top-level projects.
+ */
+export function issueInstanceName(
+  namespace: string | undefined,
+  repo: string,
+  createdId?: number,
+): string {
+  const ns = namespace ? `${safeSlug(namespace)}-` : "";
+  return createdId === undefined
+    ? `issue-plan-${ns}${safeSlug(repo)}`
+    : `issue-${ns}${safeSlug(repo)}-${createdId}`;
+}
 
 // ---------------------------------------------------------------------------
 // Model plumbing (minimal shape this model relies on)
@@ -576,7 +630,7 @@ interface Seams {
 /** Host-scoped Pagure read client model. */
 export const model = {
   type: "@kneel/pagure",
-  version: "2026.11.06.1",
+  version: VERSION,
   description:
     "Host-scoped Pagure forge client: one instance per Pagure host `baseUrl` " +
     "(e.g. `https://src.fedoraproject.org`, `https://pagure.io`). The " +
@@ -592,7 +646,8 @@ export const model = {
     "pull-request": {
       description:
         "A `pull_request` snapshot (one typed PR: found/merged/status + " +
-        "coordinates, or found:false for a non-strict 404)",
+        "coordinates, or found:false for a non-strict 404). One instance per " +
+        "PR, named `pr-<namespace>-<repo>-<id>`.",
       schema: PullRequestSnapshotSchema,
       lifetime: "infinite",
       garbageCollection: 20,
@@ -600,7 +655,9 @@ export const model = {
     "issue": {
       description:
         "A `create_issue` outcome snapshot: status `would-create` (dryRun plan) " +
-        "or `created` (real POST, with the new ticket id + full_url)",
+        "or `created` (real POST, with the new ticket id + full_url). Created " +
+        "tickets store one instance per entity, `issue-[<namespace>-]<repo>-<id>`; " +
+        "dryRun plans store per project as `issue-plan-[<namespace>-]<repo>`.",
       schema: IssueSnapshotSchema,
       lifetime: "infinite",
       garbageCollection: 20,
@@ -680,7 +737,7 @@ export const model = {
         );
         const handle = await context.writeResource(
           "pull-request",
-          "pull-request",
+          prInstanceName(namespace, args.repo, args.id),
           snapshot as unknown as Record<string, unknown>,
         );
         return { dataHandles: [handle] };
@@ -800,11 +857,26 @@ export const model = {
 
         const handle = await context.writeResource(
           "issue",
-          "issue",
+          issueInstanceName(namespace, args.repo, snapshot.id),
           snapshot as unknown as Record<string, unknown>,
         );
         return { dataHandles: [handle] };
       },
     },
   },
+  upgrades: [
+    {
+      toVersion: "2027.01.01.1",
+      description:
+        "License/docs/packaging update; `token` global argument now marked " +
+        "sensitive; resource instance names are now entity-derived " +
+        "(`pr-<namespace>-<repo>-<id>`, `issue-[<namespace>-]<repo>-<id>`, " +
+        "`issue-plan-[<namespace>-]<repo>`) instead of the fixed literals " +
+        '"pull-request"/"issue". No globalArguments or resource-schema ' +
+        "changes; stored attributes are unchanged.",
+      upgradeAttributes: (
+        old: Record<string, unknown>,
+      ): Record<string, unknown> => old,
+    },
+  ],
 };

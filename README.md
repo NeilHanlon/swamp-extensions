@@ -50,6 +50,7 @@ contract, and [`CONTRIBUTING.md`](CONTRIBUTING.md) for the contribution policy.
 |-----------|-------------|
 | [`@kneel/index01`](index01/) + webhook [`@kneel/index01-webhook`](index01/) | Route Pebble Index 01 smart-ring voice events into swamp (generic voice-intent router) |
 | [`@kneel/beeper`](beeper/) | Integrate the Beeper Desktop local API with swamp: chats, messages, triage, labels, and chat organization flags |
+| [`@kneel/pagure`](pagure/) | Pagure forge client (Fedora dist-git, pagure.io): anonymous pull-request status reads (`merged` from `status` only, never the mergeability preview) and a vault-token, dryRun-gated `create_issue` write |
 
 ## License
 

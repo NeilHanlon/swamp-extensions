@@ -164,3 +164,36 @@ write-signoff gate - only the standard verified signoff.
 - Release/publish is an outward action, gated: push the manifest repo and
   `swamp extension push` only on Neil's explicit go, after a scrub of the exact
   bytes shipped.
+
+## 8. Addendum (2027-01-01): the gated `create_issue` write, and what it supersedes
+
+Commit `b08c2e4` (2026-12-31) extended the shipped scope beyond this document:
+alongside the `pull_request` read, the extension now carries ONE write method,
+`create_issue` - an authenticated
+`POST {baseUrl}/api/0/{namespace?}/{repo}/new_issue` that opens a ticket. The
+"read-only, ever" language in sections 1 and 7 therefore no longer describes
+the whole extension; it remains accurate for `pull_request` specifically.
+The write's containment posture:
+
+- The token is a per-instance global argument (a Pagure API key with the
+  "Create a new ticket" ACL), marked sensitive, supplied by vault expression,
+  and only ever placed in the `Authorization` header - never in a URL, log, or
+  error message (leak-asserted in tests). A read-only instance omits it.
+- `dryRun` defaults to `true`: the default behavior performs no API call and
+  snapshots a `would-create` plan. The real POST is an explicit opt-in per
+  call, and faults without a token.
+
+This addendum also SUPERSEDES the section-6 live-verify rationale ("Because
+the ENTIRE extension is read-only, live-verify never performs a write and
+needs no write-signoff gate"): the premise is no longer true. Live
+verification of `pull_request` remains inherently safe, but any live exercise
+of `create_issue` with `dryRun: false` is a real write to a real forge and
+needs an explicit write-signoff (target named, explicit go) like any other
+mutating surface.
+
+Also since this document was first written: resource snapshots store under
+entity-derived instance names (`pr-<namespace>-<repo>-<id>`,
+`issue-[<namespace>-]<repo>-<id>`, `issue-plan-[<namespace>-]<repo>`) rather
+than fixed literal names, so distinct entities never overwrite each other
+(Neil's call, 2027-01-01, resolving the naming advisory; "generalizable" was
+the requirement).

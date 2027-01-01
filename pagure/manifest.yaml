@@ -1,6 +1,7 @@
 manifestVersion: 1
 name: "@kneel/pagure"
-version: "2026.11.06.1"
+license: MIT
+version: "2027.01.01.1"
 description: "Swamp-native Pagure forge client: one model instance per Pagure host (`baseUrl`, e.g. `https://src.fedoraproject.org`, `https://pagure.io`). The `pull_request` method performs one anonymous GET and returns a typed pull-request snapshot whose `merged` flag derives from `status == \"Merged\"` ONLY (never the advisory `cached_merge_status`/`mergeable` preview). The `create_issue` method opens a ticket via an authenticated POST using a per-instance Pagure API token (ACL \"Create a new ticket\"), gated behind `dryRun` (default true); read-only instances omit the token."
 
 repository: https://github.com/NeilHanlon/swamp-extensions

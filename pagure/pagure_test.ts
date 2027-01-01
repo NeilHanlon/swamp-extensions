@@ -24,9 +24,12 @@ import {
   type CreateIssueOpts,
   type FetchLike,
   fetchPullRequest,
+  issueInstanceName,
   model,
   newIssueUrl,
+  prInstanceName,
   type PullRequestOpts,
+  VERSION,
 } from "./pagure.ts";
 
 const BASE = "https://src.fedoraproject.org";
@@ -338,8 +341,7 @@ Deno.test("200 with a NUMERIC date_created -> fetchPullRequest throws (zod), not
 // --------------------------------------------------------------------------
 
 Deno.test("network error (fetch rejects) -> throws with the request URL", async () => {
-  const failing: FetchLike = () =>
-    Promise.reject(new Error("ECONNREFUSED"));
+  const failing: FetchLike = () => Promise.reject(new Error("ECONNREFUSED"));
   const err = await assertRejects(
     () => fetchPullRequest(baseOpts(), failing),
     Error,
@@ -441,12 +443,13 @@ Deno.test("execute: namespace defaults to instance; UA threaded; saves one pull-
   assertEquals(calls[0].url, `${BASE}/api/0/rpms/ceph/pull-request/27`);
   assertEquals(calls[0].headers["User-Agent"], "@kneel/pagure/exec-test");
 
-  // Saved under the "pull-request" spec + name; one handle returned.
+  // Saved under the "pull-request" spec with an entity-ID instance name
+  // derived from the request coordinates; one handle returned.
   assertEquals(writes.length, 1);
   assertEquals(writes[0].specName, "pull-request");
-  assertEquals(writes[0].name, "pull-request");
+  assertEquals(writes[0].name, "pr-rpms-ceph-27");
   assertEquals(result.dataHandles.length, 1);
-  assertEquals(result.dataHandles[0], { name: "pull-request" });
+  assertEquals(result.dataHandles[0], { name: "pr-rpms-ceph-27" });
 
   // Saved payload matches the found:true snapshot shape (incl. provenance).
   const data = writes[0].data;
@@ -466,11 +469,19 @@ Deno.test("execute: explicit namespace override is used in the request + payload
   }));
   const { context, writes } = fakeContext(GLOBAL_ARGS);
   await model.methods.pull_request.execute(
-    { namespace: "forks", repo: "ceph", id: 27, _fetch: fetch, _now: FIXED_CLOCK },
+    {
+      namespace: "forks",
+      repo: "ceph",
+      id: 27,
+      _fetch: fetch,
+      _now: FIXED_CLOCK,
+    },
     context,
   );
   assertEquals(calls[0].url, `${BASE}/api/0/forks/ceph/pull-request/27`);
   assertEquals(writes[0].data.namespace, "forks");
+  // The namespace override flows into the instance name too.
+  assertEquals(writes[0].name, "pr-forks-ceph-27");
 });
 
 Deno.test("execute: strict threaded through -> a 404 ENOREQ with strict:true rejects, no snapshot saved", async () => {
@@ -483,7 +494,13 @@ Deno.test("execute: strict threaded through -> a 404 ENOREQ with strict:true rej
   await assertRejects(
     () =>
       model.methods.pull_request.execute(
-        { repo: "nope", id: 9999, strict: true, _fetch: fetch, _now: FIXED_CLOCK },
+        {
+          repo: "nope",
+          id: 9999,
+          strict: true,
+          _fetch: fetch,
+          _now: FIXED_CLOCK,
+        },
         context,
       ),
     Error,
@@ -506,6 +523,8 @@ Deno.test("execute: non-strict 404 ENOREQ saves a found:false payload (with prov
   assertEquals(result.dataHandles.length, 1);
   assertEquals(writes.length, 1);
   assertEquals(writes[0].specName, "pull-request");
+  // A found:false snapshot still gets its entity-ID name (coordinates known).
+  assertEquals(writes[0].name, "pr-rpms-nope-9999");
   const data = writes[0].data;
   assertEquals(data.found, false);
   assertEquals(data.namespace, "rpms");
@@ -556,7 +575,11 @@ Deno.test("newIssueUrl: top-level project omits the namespace segment", () => {
   );
   // empty-string namespace is treated as no namespace
   assertEquals(
-    newIssueUrl({ baseUrl: PAGURE, namespace: "", repo: "fedora-infrastructure" }),
+    newIssueUrl({
+      baseUrl: PAGURE,
+      namespace: "",
+      repo: "fedora-infrastructure",
+    }),
     `${PAGURE}/api/0/fedora-infrastructure/new_issue`,
   );
 });
@@ -687,11 +710,15 @@ Deno.test("execute create_issue: dryRun default -> NO API call, saves a would-cr
     },
     context,
   );
-  // dryRun defaults true -> the API is never called.
+  // dryRun defaults true -> the API is never called. A plan has no ticket id
+  // yet, so it stores deterministically per project (top-level: no namespace).
   assertEquals(calls.length, 0);
   assertEquals(writes.length, 1);
   assertEquals(writes[0].specName, "issue");
-  assertEquals(result.dataHandles[0], { name: "issue" });
+  assertEquals(writes[0].name, "issue-plan-fedora-infrastructure");
+  assertEquals(result.dataHandles[0], {
+    name: "issue-plan-fedora-infrastructure",
+  });
   const data = writes[0].data;
   assertEquals(data.status, "would-create");
   assertEquals(data.dryRun, true);
@@ -734,6 +761,8 @@ Deno.test("execute create_issue: dryRun=false POSTs and saves a created issue", 
   assertEquals(calls[0].headers["Authorization"], `token ${TOKEN}`);
   assertEquals(writes[0].data.status, "created");
   assertEquals(writes[0].data.id, 42);
+  // A created ticket stores under its entity-ID name.
+  assertEquals(writes[0].name, "issue-fedora-infrastructure-42");
 });
 
 Deno.test("execute create_issue: dryRun=false with NO token rejects, saves nothing", async () => {
@@ -764,7 +793,7 @@ Deno.test("execute create_issue: explicit namespace override is used in the requ
   const { fetch, calls } = recordingFetch(() => ({
     body: JSON.stringify(CREATED_ISSUE),
   }));
-  const { context } = fakeContext(WRITE_ARGS);
+  const { context, writes } = fakeContext(WRITE_ARGS);
   await model.methods.create_issue.execute(
     {
       namespace: "rpms",
@@ -777,4 +806,77 @@ Deno.test("execute create_issue: explicit namespace override is used in the requ
     context,
   );
   assertEquals(calls[0].url, `${PAGURE}/api/0/rpms/ceph/new_issue`);
+  // Namespaced projects carry the namespace segment in the instance name.
+  assertEquals(writes[0].name, "issue-rpms-ceph-42");
+});
+
+// --------------------------------------------------------------------------
+// Version single-sourcing: model.version derives from the VERSION const
+// --------------------------------------------------------------------------
+
+Deno.test("model.version derives from VERSION (single source, no duplicated literal)", () => {
+  // Identity-based on purpose: a future bump edits VERSION once and this test
+  // never needs touching; only a reintroduced second literal can fail it.
+  assertEquals(model.version, VERSION);
+  // CalVer shape: YYYY.MM.DD.N
+  assert(
+    /^\d{4}\.\d{2}\.\d{2}\.\d+$/.test(VERSION),
+    `VERSION should be CalVer YYYY.MM.DD.N, got: ${VERSION}`,
+  );
+  // The upgrades chain ends at the current version.
+  const last = model.upgrades[model.upgrades.length - 1];
+  assertEquals(last.toVersion, VERSION);
+});
+
+// --------------------------------------------------------------------------
+// Entity-ID instance naming: distinct entities never overwrite each other
+// --------------------------------------------------------------------------
+
+Deno.test("instance names: distinct PRs produce distinct names; slugs are sanitized", () => {
+  assertEquals(prInstanceName("rpms", "ceph", 27), "pr-rpms-ceph-27");
+  assert(
+    prInstanceName("rpms", "ceph", 27) !== prInstanceName("rpms", "ceph", 28),
+    "different PR ids must not share an instance name",
+  );
+  assert(
+    prInstanceName("rpms", "ceph", 27) !==
+      prInstanceName("rpms", "buildbox", 27),
+    "different repos must not share an instance name",
+  );
+  // Hostile characters collapse to `_` and never leak into the name.
+  assertEquals(
+    prInstanceName("rpms", "weird/repo name!", 3),
+    "pr-rpms-weird_repo_name-3",
+  );
+  // Issue names: entity-ID when created, per-project plan name on dryRun,
+  // namespace segment omitted for top-level projects.
+  assertEquals(
+    issueInstanceName(undefined, "fedora-infrastructure", 42),
+    "issue-fedora-infrastructure-42",
+  );
+  assertEquals(issueInstanceName("rpms", "ceph", 42), "issue-rpms-ceph-42");
+  assertEquals(
+    issueInstanceName(undefined, "fedora-infrastructure"),
+    "issue-plan-fedora-infrastructure",
+  );
+  assertEquals(issueInstanceName("rpms", "ceph"), "issue-plan-rpms-ceph");
+});
+
+Deno.test("execute: two different PRs write two different instances (no overwrite)", async () => {
+  const { fetch } = recordingFetch(() => ({
+    body: JSON.stringify(MERGED_PR),
+  }));
+  const { context, writes } = fakeContext(GLOBAL_ARGS);
+  await model.methods.pull_request.execute(
+    { repo: "ceph", id: 27, _fetch: fetch, _now: FIXED_CLOCK },
+    context,
+  );
+  await model.methods.pull_request.execute(
+    { repo: "ceph", id: 28, _fetch: fetch, _now: FIXED_CLOCK },
+    context,
+  );
+  assertEquals(writes.length, 2);
+  assertEquals(writes[0].name, "pr-rpms-ceph-27");
+  assertEquals(writes[1].name, "pr-rpms-ceph-28");
+  assert(writes[0].name !== writes[1].name);
 });
